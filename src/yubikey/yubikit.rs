@@ -1,27 +1,27 @@
 use anyhow::{Context, Result, anyhow, bail};
 use yubikit::management::UsbInterface;
 use yubikit::platform::device::list_devices;
-use yubikit::platform::pcsc::PcscSmartCardConnection;
+use yubikit::platform::hidapi::HidOtpConnection;
 use yubikit::yubiotp::{HmacKey, Slot, SlotConfiguration, YubiOtpSession};
 use zeroize::Zeroizing;
 
 use super::YubiKeyBackend;
 
 pub struct YubikitBackend {
-    session: YubiOtpSession<PcscSmartCardConnection>,
+    session: YubiOtpSession<HidOtpConnection>,
 }
 
 impl YubikitBackend {
     pub fn connect() -> Result<Self> {
-        let devices = list_devices(UsbInterface::CCID)
+        let devices = list_devices(UsbInterface::OTP)
             .map_err(|e| anyhow!("failed to enumerate YubiKey devices: {e}"))?;
         let dev = devices
             .first()
-            .context("no YubiKey found (is it plugged in and pcscd running?)")?;
+            .context("no YubiKey found with OTP HID enabled")?;
         let conn = dev
-            .open_smartcard()
-            .map_err(|e| anyhow!("failed to open YubiKey smartcard connection: {e}"))?;
-        let session = YubiOtpSession::new(conn)
+            .open_otp()
+            .map_err(|e| anyhow!("failed to open YubiKey OTP HID connection: {e}"))?;
+        let session = YubiOtpSession::new_otp(conn)
             .map_err(|(e, _)| anyhow!("failed to open YubiOTP session: {e}"))?;
         Ok(Self { session })
     }

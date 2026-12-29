@@ -23,3 +23,14 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full pipeline, threat m
 - **`shonkpass gen`:** derive password from a saved recipe or manual inputs, copy, auto-clear
 - **`shonkpass rotate`:** step through saved sites, copy old (`v`), copy new (`v+1`), bump version on confirmation
 - **`shonkpass rotate-seed`:** migrate accounts to a new Slot 2 seed (supports both 2-YubiKey and 1-YubiKey flows)
+
+## Linux permissions
+
+Touch-required HMAC-SHA1 uses the USB HID OTP interface (`/dev/hidraw*`). On Linux, if `libfido2` or YubiKey udev rules are not already installed, grant session-only local user access (`TAG+="uaccess"`, rule number `< 73`):
+
+```bash
+echo 'KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1050", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-yubikey-hid.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+Unplug and replug the YubiKey after applying the rule.

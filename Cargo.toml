@@ -1,0 +1,15 @@
+[package]
+name = "shonkpass"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+hex = "0.4"
+hmac = "0.13"
+rand = "0.10"
+sha1 = "0.11"
+sha2 = "0.11"
+subtle = "2"
+yubikit = "1.0.0-beta.1"
+zeroize = { version = "1", features = ["derive"] }

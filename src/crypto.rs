@@ -118,4 +118,76 @@ mod tests {
         let s = build_argon2_salt("example.com", "user", 1);
         assert_ne!(&*c, &s);
     }
+
+    #[test]
+    fn golden_challenge_and_salt_vectors() {
+        let pin = Zeroizing::new("hunter2".to_string());
+        let c = build_challenge(&pin, "GitHub.com", "user@example.com", 1);
+        let s = build_argon2_salt("GitHub.com", "user@example.com", 1);
+
+        assert_eq!(
+            hex::encode(&*c),
+            "b972a69f1a8a93d374421d2cc6513c8312484e073f624bb3b20bfdc1a41ed741"
+        );
+        assert_eq!(
+            hex::encode(s),
+            "ca8ca3545a1948883e5de6495429feeeb9f678eaf88198084a8313c7d4a0a8a9"
+        );
+    }
+
+    #[test]
+    fn version_bump_has_avalanche_effect() {
+        let pin = Zeroizing::new("hunter2".to_string());
+        let c1 = build_challenge(&pin, "github.com", "user@example.com", 1);
+        let c2 = build_challenge(&pin, "github.com", "user@example.com", 2);
+        let s1 = build_argon2_salt("github.com", "user@example.com", 1);
+        let s2 = build_argon2_salt("github.com", "user@example.com", 2);
+
+        let c_diff_bits: u32 = c1.iter().zip(c2.iter()).map(|(a, b)| (a ^ b).count_ones()).sum();
+        let s_diff_bits: u32 = s1.iter().zip(s2.iter()).map(|(a, b)| (a ^ b).count_ones()).sum();
+
+        // Expect ~50% of 256 bits (~128) to flip on a 1-bit version change.
+        assert!((90..=166).contains(&c_diff_bits), "challenge flipped {c_diff_bits}/256 bits");
+        assert!((90..=166).contains(&s_diff_bits), "salt flipped {s_diff_bits}/256 bits");
+    }
+
+    #[test]
+    fn concatenation_edge_cases_never_collide() {
+        let cases: &[(&str, &str, &str)] = &[
+            ("", "ab", "c"),
+            ("a", "b", "c"),
+            ("ab", "", "c"),
+            ("ab", "c", ""),
+            ("a:b", "c", "u"),
+            ("a", "b:c", "u"),
+            ("a\0b", "c", "u"),
+            ("a", "b\0c", "u"),
+            ("pin", "example.com", "user"),
+            ("pin", "example.comu", "ser"),
+            ("🐱", "a", "u"),
+            ("", "🐱a", "u"),
+        ];
+
+        let mut seen = std::collections::HashSet::new();
+        for &(pin, dom, user) in cases {
+            let p = Zeroizing::new(pin.to_string());
+            let c = build_challenge(&p, dom, user, 1);
+            assert!(seen.insert(*c), "collision for ({pin:?}, {dom:?}, {user:?})");
+        }
+    }
+
+    #[test]
+    fn charset_flags_bits_are_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for bits in 0..16u8 {
+            let f = CharsetFlags {
+                upper: bits & 1 != 0,
+                lower: bits & 2 != 0,
+                digits: bits & 4 != 0,
+                symbols: bits & 8 != 0,
+            };
+            assert!(seen.insert(f.to_bits()));
+            assert_eq!(f.to_bits(), bits);
+        }
+    }
 }

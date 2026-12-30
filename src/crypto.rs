@@ -1,3 +1,6 @@
+use anyhow::{Result, anyhow};
+use argon2::{Algorithm, Argon2, Params, Version};
+use hkdf::Hkdf;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -87,6 +90,49 @@ pub fn build_argon2_salt(domain: &str, username: &str, version: u32) -> [u8; 32]
     hasher.update(version.to_be_bytes());
 
     hasher.finalize().into()
+}
+
+pub fn derive_stretched_prk(
+    yubikey_resp: &Zeroizing<[u8; 20]>,
+    salt: &[u8; 32],
+) -> Result<Zeroizing<[u8; 32]>> {
+    let params = Params::new(524_288, 3, 1, Some(32))
+        .map_err(|e| anyhow!("invalid Argon2id params: {e}"))?;
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+
+    let mut prk = Zeroizing::new([0u8; 32]);
+    argon2
+        .hash_password_into(&**yubikey_resp, salt, &mut *prk)
+        .map_err(|e| anyhow!("Argon2id failed: {e}"))?;
+    Ok(prk)
+}
+
+pub fn hkdf_expand_seed(
+    prk: &Zeroizing<[u8; 32]>,
+    length: u16,
+    flags: CharsetFlags,
+) -> Result<Zeroizing<[u8; 32]>> {
+    let hk = Hkdf::<Sha256>::from_prk(&**prk)
+        .map_err(|e| anyhow!("invalid PRK for HKDF-Expand: {e}"))?;
+
+    let mut info = Vec::with_capacity(18);
+    info.extend_from_slice(b"shonkpass:pw:v1");
+    info.extend_from_slice(&length.to_be_bytes());
+    info.push(flags.to_bits());
+
+    let mut seed = Zeroizing::new([0u8; 32]);
+    hk.expand(&info, &mut *seed)
+        .map_err(|e| anyhow!("HKDF-Expand failed: {e}"))?;
+    Ok(seed)
+}
+
+pub fn typo_tag(pin: &Zeroizing<String>, yubikey_resp: &Zeroizing<[u8; 20]>) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"shonkpass:tag:v1");
+    write_len_prefixed(&mut hasher, pin.as_bytes());
+    hasher.update(&**yubikey_resp);
+    let digest: [u8; 32] = hasher.finalize().into();
+    hex::encode(&digest[..2])
 }
 
 #[cfg(test)]
@@ -189,5 +235,111 @@ mod tests {
             assert!(seen.insert(f.to_bits()));
             assert_eq!(f.to_bits(), bits);
         }
+    }
+
+    #[test]
+    fn stretched_prk_and_hkdf_depend_on_all_inputs() {
+        let resp1 = Zeroizing::new([0x11; 20]);
+        let resp2 = Zeroizing::new([0x12; 20]);
+        let salt1 = build_argon2_salt("github.com", "user@example.com", 1);
+        let salt2 = build_argon2_salt("github.com", "user@example.com", 2);
+
+        let prk1 = derive_stretched_prk(&resp1, &salt1).unwrap();
+        let prk1_again = derive_stretched_prk(&resp1, &salt1).unwrap();
+        assert_eq!(&*prk1, &*prk1_again);
+
+        assert_ne!(&*prk1, &*derive_stretched_prk(&resp2, &salt1).unwrap());
+        assert_ne!(&*prk1, &*derive_stretched_prk(&resp1, &salt2).unwrap());
+
+        let seed_20_all = hkdf_expand_seed(&prk1, 20, CharsetFlags::default()).unwrap();
+        let seed_16_all = hkdf_expand_seed(&prk1, 16, CharsetFlags::default()).unwrap();
+        let seed_20_nosym = hkdf_expand_seed(
+            &prk1,
+            20,
+            CharsetFlags {
+                symbols: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        assert_ne!(&*seed_20_all, &*seed_16_all);
+        assert_ne!(&*seed_20_all, &*seed_20_nosym);
+    }
+
+    #[test]
+    fn typo_tag_is_4_hex_chars_and_catches_typos() {
+        let resp1 = Zeroizing::new([0xaa; 20]);
+        let resp2 = Zeroizing::new([0xab; 20]);
+
+        let t_empty = typo_tag(&Zeroizing::new(String::new()), &resp1);
+        let t_space = typo_tag(&Zeroizing::new(" ".to_string()), &resp1);
+        let t_unicode = typo_tag(&Zeroizing::new("shonk🦈".to_string()), &resp1);
+        let t_pin1 = typo_tag(&Zeroizing::new("hunter2".to_string()), &resp1);
+        let t_pin2 = typo_tag(&Zeroizing::new("hunter3".to_string()), &resp1);
+        let t_wrong_key = typo_tag(&Zeroizing::new("hunter2".to_string()), &resp2);
+
+        for t in [&t_empty, &t_space, &t_unicode, &t_pin1, &t_pin2, &t_wrong_key] {
+            assert_eq!(t.len(), 4);
+            assert!(t.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+        assert_ne!(t_empty, t_space);
+        assert_ne!(t_pin1, t_pin2);
+        assert_ne!(t_pin1, t_wrong_key);
+    }
+
+    #[test]
+    fn hkdf_all_flags_and_edge_lengths_are_distinct_with_avalanche() {
+        let prk = Zeroizing::new([0x42; 32]);
+
+        let mut seen_flags = std::collections::HashSet::new();
+        for bits in 0..16u8 {
+            let f = CharsetFlags {
+                upper: bits & 1 != 0,
+                lower: bits & 2 != 0,
+                digits: bits & 4 != 0,
+                symbols: bits & 8 != 0,
+            };
+            let seed = hkdf_expand_seed(&prk, 20, f).unwrap();
+            assert!(seen_flags.insert(*seed));
+        }
+
+        let s19 = hkdf_expand_seed(&prk, 19, CharsetFlags::default()).unwrap();
+        let s20 = hkdf_expand_seed(&prk, 20, CharsetFlags::default()).unwrap();
+        let s0 = hkdf_expand_seed(&prk, 0, CharsetFlags::default()).unwrap();
+        let smax = hkdf_expand_seed(&prk, u16::MAX, CharsetFlags::default()).unwrap();
+        assert_ne!(&*s0, &*s20);
+        assert_ne!(&*smax, &*s20);
+
+        let diff_bits: u32 = s19.iter().zip(s20.iter()).map(|(a, b)| (a ^ b).count_ones()).sum();
+        assert!((90..=166).contains(&diff_bits), "hkdf flipped {diff_bits}/256 bits");
+
+        let s_nosym = hkdf_expand_seed(
+            &prk,
+            20,
+            CharsetFlags {
+                symbols: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let flag_diff: u32 = s20.iter().zip(s_nosym.iter()).map(|(a, b)| (a ^ b).count_ones()).sum();
+        assert!((90..=166).contains(&flag_diff), "flag toggle flipped {flag_diff}/256 bits");
+    }
+
+    #[test]
+    fn stretched_prk_avalanche_and_zero_input() {
+        let resp_zero = Zeroizing::new([0u8; 20]);
+        let resp_one = Zeroizing::new({
+            let mut b = [0u8; 20];
+            b[0] = 1;
+            b
+        });
+        let salt = build_argon2_salt("github.com", "user@example.com", 1);
+
+        let p0 = derive_stretched_prk(&resp_zero, &salt).unwrap();
+        let p1 = derive_stretched_prk(&resp_one, &salt).unwrap();
+        let diff_bits: u32 = p0.iter().zip(p1.iter()).map(|(a, b)| (a ^ b).count_ones()).sum();
+        assert!((90..=166).contains(&diff_bits), "argon2 flipped {diff_bits}/256 bits");
     }
 }

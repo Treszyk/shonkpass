@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1"
+arboard = { version = "3.7", default-features = false }
 argon2 = "0.5"
 hex = "0.4"
 hkdf = "0.13"
@@ -17,3 +18,6 @@ sha2 = "0.11"
 subtle = "2"
 yubikit = "1.0.0-beta.1"
 zeroize = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }

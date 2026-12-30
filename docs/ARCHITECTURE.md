@@ -22,7 +22,7 @@
 - **Pre-hardware PIN mixing:** `challenge = SHA-256("shonkpass:v1" || len_prefixed(pin, domain, user, v))` (32 bytes). Hashing the PIN *before* the YubiKey means every PIN guess requires a physical YubiKey round-trip and touch.
 - **Per-account salt:** `salt = SHA-256("shonkpass:argon2" || len_prefixed(domain, user, v))` isolates KDF spaces across accounts.
 - **Output normalization:** Rejection sampling avoids modulo bias; at least 2 characters from each enabled class (uppercase, lowercase, digits, symbols) are enforced when `n >= 2 * enabled_classes`, followed by a deterministic Fisher-Yates shuffle.
-- **Typo-check tag (optional):** A 4-hex tag derived from `(pin + yubikey_resp)` catches mistyped PINs without storing any secret.
+- **Typo-check tag (optional):** A 4-hex tag derived via `HKDF-Expand(prk, "shonkpass:tag:v2")` (after Argon2id, so it cannot shortcut PIN guessing) catches mistyped PINs without storing any secret.
 - **Memory & clipboard:** Intermediates are wrapped in `zeroize`; clipboard contents are cleared after a short timeout.
 
 ## Storage (`~/.config/shonkpass/sites.json`)

@@ -170,23 +170,36 @@ fn stretched_prk_and_hkdf_depend_on_all_inputs() {
 
 #[test]
 fn typo_tag_is_4_hex_chars_and_catches_typos() {
-    let resp1 = Zeroizing::new([0xaa; 20]);
-    let resp2 = Zeroizing::new([0xab; 20]);
+    let prks = [[0x00; 32], [0xaa; 32], [0xab; 32], [0xff; 32]].map(Zeroizing::new);
+    let tags: Vec<String> = prks.iter().map(|p| typo_tag(p).unwrap()).collect();
 
-    let t_empty = typo_tag(&Zeroizing::new(String::new()), &resp1);
-    let t_space = typo_tag(&Zeroizing::new(" ".to_string()), &resp1);
-    let t_unicode = typo_tag(&Zeroizing::new("shonk🦈".to_string()), &resp1);
-    let t_pin1 = typo_tag(&Zeroizing::new("hunter2".to_string()), &resp1);
-    let t_pin2 = typo_tag(&Zeroizing::new("hunter3".to_string()), &resp1);
-    let t_wrong_key = typo_tag(&Zeroizing::new("hunter2".to_string()), &resp2);
-
-    for t in [&t_empty, &t_space, &t_unicode, &t_pin1, &t_pin2, &t_wrong_key] {
+    for t in &tags {
         assert_eq!(t.len(), 4);
         assert!(t.chars().all(|c| c.is_ascii_hexdigit()));
     }
-    assert_ne!(t_empty, t_space);
-    assert_ne!(t_pin1, t_pin2);
-    assert_ne!(t_pin1, t_wrong_key);
+    let unique: std::collections::HashSet<_> = tags.iter().collect();
+    assert_eq!(unique.len(), tags.len());
+    assert_eq!(typo_tag(&prks[1]).unwrap(), tags[1]);
+
+    let seed = hkdf_expand_seed(&prks[1], 20, CharsetFlags::default()).unwrap();
+    assert_ne!(hex::encode(&seed[..2]), tags[1]);
+}
+
+#[test]
+fn typo_tag_is_derived_after_argon2_and_tracks_pin() {
+    let mut yk = YubiMockKey::new([0x11; 20]);
+    let pin = Zeroizing::new("hunter2".to_string());
+    let typo = Zeroizing::new("hunter3".to_string());
+    let f = CharsetFlags::default();
+
+    let d = derive_password(&mut yk, &pin, "github.com", "user@example.com", 1, 20, f).unwrap();
+    let d_typo = derive_password(&mut yk, &typo, "github.com", "user@example.com", 1, 20, f).unwrap();
+    assert_ne!(d.typo_tag, d_typo.typo_tag);
+
+    let challenge = build_challenge(&pin, "github.com", "user@example.com", 1);
+    let resp = Zeroizing::new(yk.hmac_sha1_slot2(&*challenge).unwrap());
+    let prk = derive_stretched_prk(&resp, &build_argon2_salt("github.com", "user@example.com", 1)).unwrap();
+    assert_eq!(typo_tag(&prk).unwrap(), d.typo_tag);
 }
 
 #[test]
@@ -372,7 +385,7 @@ fn end_to_end_derive_password_pipeline_and_pin_throttling() {
     assert_ne!(d1.typo_tag, d2.typo_tag);
 
     assert_eq!(&*d1.password, "Qa!2!^GES7^.,QsXNfv]");
-    assert_eq!(d1.typo_tag, "f059");
+    assert_eq!(d1.typo_tag, "8622");
 
     // Different YubiKey seed -> different password & typo tag
     let mut other_yk = YubiMockKey::new([0x43; 20]);
@@ -409,11 +422,11 @@ fn end_to_end_derive_password_pipeline_and_pin_throttling() {
     assert_eq!(&*pw_g, "2pQ#(s+?wz{1OF5-SpYM");
 
     assert_eq!(&*d_nopin.password, "8$xnhACC9*bnH=4u(,IM");
-    assert_eq!(d_nopin.typo_tag, "2cbf");
+    assert_eq!(d_nopin.typo_tag, "6492");
     assert_eq!(&*d_v2.password, "g!U!@L.3gON.N?U#095q");
-    assert_eq!(d_v2.typo_tag, "89fc");
+    assert_eq!(d_v2.typo_tag, "1711");
     assert_eq!(&*d_nosym.password, "GzruIrkqs9S0P5ENjtZf");
-    assert_eq!(d_nosym.typo_tag, "f059");
+    assert_eq!(d_nosym.typo_tag, "8622");
 }
 
 #[test]

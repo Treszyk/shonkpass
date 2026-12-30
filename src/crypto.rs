@@ -131,13 +131,14 @@ pub fn hkdf_expand_seed(
     Ok(seed)
 }
 
-pub fn typo_tag(pin: &Zeroizing<String>, yubikey_resp: &Zeroizing<[u8; 20]>) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(b"shonkpass:tag:v1");
-    write_len_prefixed(&mut hasher, pin.as_bytes());
-    hasher.update(&**yubikey_resp);
-    let digest: [u8; 32] = hasher.finalize().into();
-    hex::encode(&digest[..2])
+// Derived after Argon2id so a visible tag can never shortcut PIN brute-forcing.
+pub fn typo_tag(prk: &Zeroizing<[u8; 32]>) -> Result<String> {
+    let hk = Hkdf::<Sha256>::from_prk(&**prk)
+        .map_err(|e| anyhow!("invalid PRK for typo tag: {e}"))?;
+    let mut tag = [0u8; 2];
+    hk.expand(b"shonkpass:tag:v2", &mut tag)
+        .map_err(|e| anyhow!("HKDF-Expand failed: {e}"))?;
+    Ok(hex::encode(tag))
 }
 
 pub struct DerivedPassword {
@@ -215,10 +216,11 @@ pub fn derive_password(
     let yk_resp = Zeroizing::new(yk.hmac_sha1_slot2(&*challenge)?);
     drop(challenge);
 
-    let tag = typo_tag(pin, &yk_resp);
     let salt = build_argon2_salt(domain, username, version);
     let prk = derive_stretched_prk(&yk_resp, &salt)?;
     drop(yk_resp);
+
+    let tag = typo_tag(&prk)?;
 
     let seed = hkdf_expand_seed(&prk, length, flags)?;
     drop(prk);

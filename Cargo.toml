@@ -5,9 +5,11 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1"
+argon2 = "0.5"
 hex = "0.4"
+hkdf = "0.13"
 hmac = "0.13"
-rand = "0.10"
+rand = { version = "0.10", features = ["chacha"] }
 sha1 = "0.11"
 sha2 = "0.11"
 subtle = "2"

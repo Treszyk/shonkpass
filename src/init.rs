@@ -47,13 +47,16 @@ fn generate_overwrite_token() -> String {
 
 fn format_paper_backup(seed: &[u8; 20]) -> Zeroizing<String> {
     let raw = Zeroizing::new(hex::encode(seed));
-    let grouped = raw
-        .as_bytes()
-        .chunks(4)
-        .map(|c| std::str::from_utf8(c).unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join(" ");
-    Zeroizing::new(grouped)
+    let mut out = Zeroizing::new(String::with_capacity(49));
+    for (i, chunk) in raw.as_bytes().chunks(4).enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        if let Ok(s) = std::str::from_utf8(chunk) {
+            out.push_str(s);
+        }
+    }
+    out
 }
 
 pub fn parse_paper_backup(input: &str) -> Result<Zeroizing<[u8; 20]>> {

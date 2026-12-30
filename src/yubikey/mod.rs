@@ -1,8 +1,5 @@
 pub mod yubikit;
 
-#[cfg(test)]
-pub mod mock;
-
 use anyhow::Result;
 use zeroize::Zeroizing;
 

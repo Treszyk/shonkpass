@@ -168,3 +168,15 @@ fn default_store_path_ends_with_sites_json() {
     let p = default_store_path().unwrap();
     assert!(p.ends_with("shonkpass/sites.json") || p.ends_with(r"shonkpass\sites.json"));
 }
+
+#[test]
+fn remove_site_deletes_matching_entry() {
+    let mut store = SiteStore::default();
+    store.add_site("github.com", "alice@example.com", 20, CharsetFlags::default()).unwrap();
+    store.add_site("github.com", "bob@example.com", 20, CharsetFlags::default()).unwrap();
+
+    assert!(store.remove_site("GitHub.com", "alice@example.com"));
+    assert!(!store.remove_site("github.com", "alice@example.com"));
+    assert!(store.find("github.com", "alice@example.com").is_none());
+    assert!(store.find("github.com", "bob@example.com").is_some());
+}

@@ -1,16 +1,18 @@
 [package]
 name = "shonkpass"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 
 [dependencies]
 anyhow = "1"
 arboard = { version = "3.7", default-features = false }
 argon2 = "0.5"
+crossterm = "0.29"
 hex = "0.4"
 hkdf = "0.13"
 hmac = "0.13"
 rand = { version = "0.10", features = ["chacha"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.11"

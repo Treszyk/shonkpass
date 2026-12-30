@@ -159,6 +159,14 @@ impl SiteStore {
         entry.current_version = next_ver;
         Ok(next_ver)
     }
+
+    pub fn remove_site(&mut self, domain: &str, username: &str) -> bool {
+        let norm = normalize_domain(domain);
+        let before = self.sites.len();
+        self.sites
+            .retain(|s| !(s.domain == norm && s.username == username));
+        self.sites.len() != before
+    }
 }
 
 pub fn default_store_path() -> Result<PathBuf> {

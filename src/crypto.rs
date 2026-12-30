@@ -3,6 +3,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use hkdf::Hkdf;
 use rand::rngs::ChaCha20Rng;
 use rand::{Rng, SeedableRng};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -13,7 +14,7 @@ pub const LOWERCASE: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
 pub const DIGITS: &[u8] = b"0123456789";
 pub const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{}:,.?";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CharsetFlags {
     pub upper: bool,
     pub lower: bool,
@@ -58,7 +59,7 @@ impl CharsetFlags {
     }
 }
 
-fn normalize_domain(domain: &str) -> String {
+pub fn normalize_domain(domain: &str) -> String {
     domain.trim().to_ascii_lowercase()
 }
 
@@ -155,11 +156,7 @@ fn sample_index(rng: &mut ChaCha20Rng, bound: usize) -> usize {
     }
 }
 
-pub fn format_password(
-    seed: &Zeroizing<[u8; 32]>,
-    length: u16,
-    flags: CharsetFlags,
-) -> Result<Zeroizing<String>> {
+pub fn validate_recipe(length: u16, flags: CharsetFlags) -> Result<()> {
     let classes = flags.enabled_classes();
     if classes.is_empty() {
         bail!("at least one character class must be enabled");
@@ -169,6 +166,17 @@ pub fn format_password(
     if len < min_len {
         bail!("length {len} is too small for {} enabled classes (minimum {min_len})", classes.len());
     }
+    Ok(())
+}
+
+pub fn format_password(
+    seed: &Zeroizing<[u8; 32]>,
+    length: u16,
+    flags: CharsetFlags,
+) -> Result<Zeroizing<String>> {
+    validate_recipe(length, flags)?;
+    let classes = flags.enabled_classes();
+    let len = length as usize;
 
     let pool: Vec<u8> = classes.iter().flat_map(|c| c.iter().copied()).collect();
     let mut rng = ChaCha20Rng::from_seed(**seed);

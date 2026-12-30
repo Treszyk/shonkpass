@@ -400,6 +400,20 @@ fn end_to_end_derive_password_pipeline_and_pin_throttling() {
     assert_ne!(&*d1.password, &*d_user_case.password);
     assert_ne!(&*d1.password, &*d_nosym.password);
     assert!(d_nosym.password.chars().all(|c| c.is_ascii_alphanumeric()));
+
+    let prk_g = derive_stretched_prk(&Zeroizing::new([0x11; 20]), &build_argon2_salt("github.com", "user@example.com", 1)).unwrap();
+    assert_eq!(hex::encode(&*prk_g), "99a418dcca54afcdcc2953e88929d2e2cabbc8bab7aababef110efa839902a0b");
+    let seed_g = hkdf_expand_seed(&prk_g, 20, CharsetFlags::default()).unwrap();
+    assert_eq!(hex::encode(&*seed_g), "6012a7f5e2f938bf84bfa3fc996a5e3c58fbaa1fad7c4e74e041c14754a7526b");
+    let pw_g = format_password(&Zeroizing::new([0x55; 32]), 20, CharsetFlags::default()).unwrap();
+    assert_eq!(&*pw_g, "2pQ#(s+?wz{1OF5-SpYM");
+
+    assert_eq!(&*d_nopin.password, "8$xnhACC9*bnH=4u(,IM");
+    assert_eq!(d_nopin.typo_tag, "2cbf");
+    assert_eq!(&*d_v2.password, "g!U!@L.3gON.N?U#095q");
+    assert_eq!(d_v2.typo_tag, "89fc");
+    assert_eq!(&*d_nosym.password, "GzruIrkqs9S0P5ENjtZf");
+    assert_eq!(d_nosym.typo_tag, "f059");
 }
 
 #[test]

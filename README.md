@@ -4,7 +4,7 @@ Zero-secret, deterministic password manager backed by a YubiKey (Slot 2 HMAC-SHA
 
 Passwords and cryptographic keys are never stored on disk. Only optional non-secret derivation recipes (`domain`, `username`, `version`, `length`, `flags`) are saved in `~/.config/shonkpass/sites.json`.
 
-> **Status:** Design phase. Core cryptography, flows, and TUI layout are specified; implementation in Rust has not started yet.
+> **Status:** Early development. YubiKey HID OTP backend (`yubikit`), `init`/paper `verify`, and the `gen` cryptographic pipeline are implemented and tested; `sites.json` storage, clipboard auto-clear, rotation, and the TUI are in progress.
 
 ## How it works
 

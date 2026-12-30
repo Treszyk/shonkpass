@@ -1,8 +1,12 @@
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use argon2::{Algorithm, Argon2, Params, Version};
 use hkdf::Hkdf;
+use rand::rngs::ChaCha20Rng;
+use rand::{Rng, SeedableRng};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
+
+use crate::yubikey::YubiKeyBackend;
 
 pub const UPPERCASE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 pub const LOWERCASE: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
@@ -133,4 +137,89 @@ pub fn typo_tag(pin: &Zeroizing<String>, yubikey_resp: &Zeroizing<[u8; 20]>) -> 
     hasher.update(&**yubikey_resp);
     let digest: [u8; 32] = hasher.finalize().into();
     hex::encode(&digest[..2])
+}
+
+pub struct DerivedPassword {
+    pub password: Zeroizing<String>,
+    pub typo_tag: String,
+}
+
+fn sample_index(rng: &mut ChaCha20Rng, bound: usize) -> usize {
+    let bound_u32 = bound as u32;
+    let zone = (u32::MAX / bound_u32) * bound_u32;
+    loop {
+        let x = rng.next_u32();
+        if x < zone {
+            return (x % bound_u32) as usize;
+        }
+    }
+}
+
+pub fn format_password(
+    seed: &Zeroizing<[u8; 32]>,
+    length: u16,
+    flags: CharsetFlags,
+) -> Result<Zeroizing<String>> {
+    let classes = flags.enabled_classes();
+    if classes.is_empty() {
+        bail!("at least one character class must be enabled");
+    }
+    let len = length as usize;
+    let min_len = classes.len() * 2;
+    if len < min_len {
+        bail!("length {len} is too small for {} enabled classes (minimum {min_len})", classes.len());
+    }
+
+    let pool: Vec<u8> = classes.iter().flat_map(|c| c.iter().copied()).collect();
+    let mut rng = ChaCha20Rng::from_seed(**seed);
+    let mut buf = Zeroizing::new(Vec::with_capacity(len));
+
+    for class in &classes {
+        for _ in 0..2 {
+            let idx = sample_index(&mut rng, class.len());
+            buf.push(class[idx]);
+        }
+    }
+    while buf.len() < len {
+        let idx = sample_index(&mut rng, pool.len());
+        buf.push(pool[idx]);
+    }
+    for i in (1..buf.len()).rev() {
+        let j = sample_index(&mut rng, i + 1);
+        buf.swap(i, j);
+    }
+
+    let raw = std::mem::take(&mut *buf);
+    let pw = String::from_utf8(raw).map_err(|e| anyhow!("non-UTF8 password bytes: {e}"))?;
+    Ok(Zeroizing::new(pw))
+}
+
+pub fn derive_password(
+    yk: &mut impl YubiKeyBackend,
+    pin: &Zeroizing<String>,
+    domain: &str,
+    username: &str,
+    version: u32,
+    length: u16,
+    flags: CharsetFlags,
+) -> Result<DerivedPassword> {
+    let challenge = build_challenge(pin, domain, username, version);
+    let yk_resp = Zeroizing::new(yk.hmac_sha1_slot2(&*challenge)?);
+    drop(challenge);
+
+    let tag = typo_tag(pin, &yk_resp);
+    let salt = build_argon2_salt(domain, username, version);
+    let prk = derive_stretched_prk(&yk_resp, &salt)?;
+    drop(yk_resp);
+
+    let seed = hkdf_expand_seed(&prk, length, flags)?;
+    drop(prk);
+
+    let password = format_password(&seed, length, flags)?;
+    drop(seed);
+
+    Ok(DerivedPassword {
+        password,
+        typo_tag: tag,
+    })
 }
